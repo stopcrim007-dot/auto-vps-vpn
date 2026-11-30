@@ -1,3 +1,19 @@
+# secrets & generated output — never publish
 output/
+.state/
+state.json
+users.json
 *.log
 *.bak*
+*.pem
+*.key
+*.crt
+.env
+.env.*
+
+# temp files
+*.tmp
+tmp/
+*.swp
+*~
+.DS_Store
