@@ -54,16 +54,22 @@ USERS=$STATE_DIR/users.json
 
 find_xray(){
   XRAY_BIN=""
-  if command -v xray >/dev/null 2>&1; then XRAY_BIN=$(command -v xray); return; fi
+  if command -v xray >/dev/null 2>&1; then XRAY_BIN=$(command -v xray); return 0; fi
   local c
   for c in /usr/local/bin/xray "$HOME/.local/bin/xray"; do
-    [[ -x $c ]] && { XRAY_BIN=$c; return; }
+    if [[ -x $c ]]; then XRAY_BIN=$c; return 0; fi
   done
+  return 0
 }
 find_xray
-[[ -n $XRAY_BIN ]] || die "xray не найден на сервере — сначала выполните deploy.sh"
+[[ -n $XRAY_BIN || $DRY_RUN == 1 ]] || die "xray не найден на сервере — сначала выполните deploy.sh"
+[[ -n $XRAY_BIN ]] || warn "dry-run без xray: UUID генерирую без xray, валидацию config.json пропускаю"
 
-gen_uuid(){ "$XRAY_BIN" uuid; }
+gen_uuid(){
+  if [[ -n $XRAY_BIN ]]; then "$XRAY_BIN" uuid
+  else uuidgen 2>/dev/null | tr 'A-Z' 'a-z' || cat /proc/sys/kernel/random/uuid
+  fi
+}
 x25519_pub_from_priv(){ "$XRAY_BIN" x25519 -i "$1" | sed -n 's/^Password (PublicKey): //p; s/^PublicKey: //p' | head -1; }
 
 # ---------- источник конфигурации: state.json или действующие конфиги ----------
@@ -109,7 +115,7 @@ TMP=$XRAY_CONFIG.autovpn.json
 jq --arg u "$NEW_UUID" '
   .inbounds[0].settings.clients += [{id: $u, flow: "xtls-rprx-vision"}]
 ' "$XRAY_CONFIG" > "$TMP" || { rm -f "$TMP"; die "не удалось обновить config.json"; }
-if ! "$XRAY_BIN" run -test -config "$TMP" >/dev/null; then
+if [[ -n $XRAY_BIN ]] && ! "$XRAY_BIN" run -test -config "$TMP" >/dev/null; then
   rm -f "$TMP"; die "xray -test отверг обновлённый config.json — сервер не изменён"
 fi
 cp -a "$XRAY_CONFIG" "$XRAY_CONFIG.bak.$(date +%s)"
@@ -136,7 +142,7 @@ jq --arg l "$LABEL" --arg u "$NEW_UUID" --arg d "$(date -Is)" \
    '. + [{label:$l, uuid:$u, date:$d}]' "$USERS" > "$USERS.tmp" && mv "$USERS.tmp" "$USERS"
 
 # ---------- результат ----------
-XRAY_VER=$("$XRAY_BIN" version | head -1)
+XRAY_VER=""; [[ -n $XRAY_BIN ]] && XRAY_VER=$("$XRAY_BIN" version | head -1)
 LINK_HOST=${SSH_CONNECTION:-}
 LINK_HOST=$(awk '{print $3}' <<<"$LINK_HOST")
 if ! grep -Eq '^[0-9.]+$' <<<"$LINK_HOST" || [[ $LINK_HOST == 127.* ]]; then

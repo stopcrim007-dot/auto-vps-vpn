@@ -82,12 +82,13 @@ STATE=$STATE_DIR/state.json
 
 find_xray(){
   XRAY_BIN=""
-  if [[ -n ${AUTOTP_XRAY_BIN:-} && -x ${AUTOTP_XRAY_BIN:-} ]]; then XRAY_BIN=$AUTOTP_XRAY_BIN; return; fi
-  if command -v xray >/dev/null 2>&1; then XRAY_BIN=$(command -v xray); return; fi
+  if [[ -n ${AUTOTP_XRAY_BIN:-} && -x ${AUTOTP_XRAY_BIN:-} ]]; then XRAY_BIN=$AUTOTP_XRAY_BIN; return 0; fi
+  if command -v xray >/dev/null 2>&1; then XRAY_BIN=$(command -v xray); return 0; fi
   local c
   for c in /usr/local/bin/xray "$HOME/.local/bin/xray"; do
-    [[ -x $c ]] && { XRAY_BIN=$c; return; }
+    if [[ -x $c ]]; then XRAY_BIN=$c; return 0; fi
   done
+  return 0
 }
 
 gen_uuid(){
