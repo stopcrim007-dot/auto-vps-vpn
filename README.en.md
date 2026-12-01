@@ -1,4 +1,5 @@
 # auto_vps-vpn
+[![smoke](https://github.com/stopcrim007-dot/auto_vps-vpn/actions/workflows/smoke.yml/badge.svg)](https://github.com/stopcrim007-dot/auto_vps-vpn/actions/workflows/smoke.yml)
 
 > [Документация на русском](README.md)
 
