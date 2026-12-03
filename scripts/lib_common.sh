@@ -153,6 +153,62 @@ vpn_write_links(){
   jq -r .config_xray_b64 <<<"$RESULT_JSON" | base64 -d > "$OUT_DIR/server-configs/xray-config.json"
   jq -r .config_hy_b64 <<<"$RESULT_JSON" | base64 -d > "$OUT_DIR/server-configs/hy2-config.yaml"
   chmod 600 "$OUT_DIR/server-configs/xray-config.json" "$OUT_DIR/server-configs/hy2-config.yaml"
+
+  # --- третий CDN-контур: команда wstunnel-клиента + 3-контурный failover-конфиг Xray ---
+  # Создаются только если сервер вернул cf_domain + ws_prefix (деплой с --cf-token/--cf-domain).
+  local cfdom cfwp
+  cfdom=$(jq -r '.cf_domain // empty' <<<"$RESULT_JSON")
+  cfwp=$(jq -r '.ws_prefix // empty' <<<"$RESULT_JSON")
+  if [[ -n $cfdom && -n $cfwp ]]; then
+    printf 'wstunnel client -L tcp://127.0.0.1:14430:127.0.0.1:443 --dns-resolver %s --dns-resolver-prefer-ipv4 --tls-ech-enable -P %s -c 4 wss://%s:443\n' \
+      "'dns+https://1.1.1.1?sni=cloudflare-dns.com'" "$cfwp" "$cfdom" > "$OUT_DIR/wstunnel-cmd.txt"
+    jq -n \
+      --arg uuid "$uuid" --arg pub "$pub" --arg sid "$sid" --arg sni "$sni" \
+      --arg host "$host" --argjson xport "$xport" \
+      '{
+        log: {loglevel: "warning"},
+        inbounds: [{
+          listen: "127.0.0.1", port: 10808, protocol: "socks", tag: "socks-in",
+          settings: {udp: true}
+        }],
+        outbounds: [
+          {protocol: "vless", tag: "proxy-cf-ech",
+           settings: {vnext: [{address: "127.0.0.1", port: 14430,
+                               users: [{id: $uuid, encryption: "none", flow: "xtls-rprx-vision"}]}]},
+           streamSettings: {network: "tcp", security: "reality",
+             realitySettings: {publicKey: $pub, shortId: $sid, serverName: $sni, fingerprint: "chrome"}}},
+          {protocol: "vless", tag: "proxy-direct-tcp",
+           settings: {vnext: [{address: $host, port: $xport,
+                               users: [{id: $uuid, encryption: "none", flow: "xtls-rprx-vision"}]}]},
+           streamSettings: {network: "tcp", security: "reality",
+             realitySettings: {publicKey: $pub, shortId: $sid, serverName: $sni, fingerprint: "chrome"}}},
+          {protocol: "socks", tag: "proxy-hysteria-udp",
+           settings: {servers: [{address: "127.0.0.1", port: 10809}]}}
+        ],
+        burstObservatory: {
+          subjectSelector: ["proxy-"],
+          pingConfig: {destination: "https://www.gstatic.com/generate_204",
+                       interval: "10s", sampling: 3, timeout: "5s", httpMethod: "GET"}
+        },
+        routing: {
+          balancers: [{tag: "balance", selector: ["proxy-"],
+                       strategy: {type: "leastPing"}, fallbackTag: "proxy-cf-ech"}],
+          rules: [{type: "field", inboundTag: ["socks-in"], balancerTag: "balance"}]
+        }
+      }' > "$OUT_DIR/xray-client-failover.json" || vpn_die "jq не смог собрать xray-client-failover.json"
+    jq empty "$OUT_DIR/xray-client-failover.json" || vpn_die "xray-client-failover.json невалиден"
+
+    {
+      echo
+      echo "## 3-контурный failover (Cloudflare CDN-контур)"
+      echo "1. Подними туннель wstunnel (wss://$cfdom -> локальный SOCKS-вход 127.0.0.1:14430) — готовая команда в wstunnel-cmd.txt."
+      echo "2. Подними локальный Hysteria 2 клиент с socks5.listen 127.0.0.1:10809 (ссылка hysteria2-singbox.txt)."
+      echo "3. Запусти xray: xray run -config xray-client-failover.json  ->  SOCKS5 127.0.0.1:10808 для всех приложений."
+      echo "   Контуры: proxy-cf-ech (через Cloudflare+ECH), proxy-direct-tcp (напрямую), proxy-hysteria-udp (через socks 10809)."
+      echo "   Xray сам выбирает лучший по burstObservatory (leastPing); fallback — proxy-cf-ech."
+    } >> "$OUT_DIR/links.txt"
+  fi
+
   find "$OUT_DIR" -type d -exec chmod 700 {} + 2>/dev/null || true
   find "$OUT_DIR" -type f -exec chmod 600 {} + 2>/dev/null || true
 

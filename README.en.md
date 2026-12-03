@@ -51,6 +51,8 @@ git clone https://github.com/stopcrim007-dot/auto_vps-vpn.git && cd auto_vps-vpn
 ./deploy.sh my-vps-alias                      # alias from ~/.ssh/config
 ./deploy.sh root@198.51.100.7 --sni www.microsoft.com --label my-vpn
 ./deploy.sh root@198.51.100.7 --no-obfs       # Hysteria without obfs
+./deploy.sh root@198.51.100.7 --cf-token '<Cloudflare Tunnel token>' --cf-domain wst.example.com
+                                               # + third CDN contour (Cloudflare Tunnel + wstunnel)
 ```
 
 Generated URIs will appear in your terminal and inside `output/<host>/`, ready to import into your clients (see below).
@@ -63,9 +65,31 @@ Generated URIs will appear in your terminal and inside `output/<host>/`, ready t
 | `--xray-port N` | TCP port for Xray (default: `443`) |
 | `--hy-port N` | UDP port for Hysteria 2 (default: `8443`) |
 | `--no-obfs` | Disable `obfs=salamander` (for compatibility with older hy2 clients) |
+| `--cf-token <token>` | Cloudflare Tunnel token: enables the third CDN contour (`wstunnel-cf` + `cloudflared`). Must be passed **together with** `--cf-domain` |
+| `--cf-domain <domain>` | Public tunnel hostname for the contour (e.g. `wst.example.com`) — used in generated client artifacts |
 | `--label <name>` | Profile tag in generated URIs (default: `auto_vps`) |
 | `--force` | Bypass port conflict checks and non-standard OS warnings |
 | `--dry-run [label]` | Full local generation of configs and URIs without SSH or system changes |
+
+### Third CDN contour (`--cf-token` + `--cf-domain`)
+
+Use it when the VPS public IP is unreachable from the client network (hosting geo-blocks or ISP DPI).
+On the server it installs `wstunnel` and `cloudflared` and creates `wstunnel-cf.service`
+(`ws://127.0.0.1:8466` — strictly loopback, `--restrict-to 127.0.0.1:22/443`, secret path
+prefix `-r`). No new public UFW ports are opened: the tunnel is an outbound connection to
+Cloudflare. The `ws_prefix` secret is generated once and kept in `state.json`.
+
+```text
+client → wss://<cf-domain>:443 (Cloudflare edge + ECH) → Cloudflare Tunnel
+       → wstunnel-cf (127.0.0.1:8466) → VPS 127.0.0.1:443 (REALITY) → internet
+```
+
+`output/<host>/` then also contains `wstunnel-cmd.txt` (ready-to-run wstunnel client command
+with ECH, DoH, `-P` prefix and connection pool) and `xray-client-failover.json` — a client
+SOCKS5 `127.0.0.1:10808` config with three contours (`proxy-cf-ech` / `proxy-direct-tcp` /
+`proxy-hysteria-udp`) and automatic selection of the lowest-latency one (`burstObservatory`
++ `leastPing`, fallback `proxy-cf-ech`). Without these flags `deploy.sh` behaves exactly as
+before: two contours.
 
 ## How Deployment Works
 
@@ -74,7 +98,8 @@ Generated URIs will appear in your terminal and inside `output/<host>/`, ready t
 3. **Xray-core.** Installs the latest official build → generates UUID, x25519 keypair for REALITY, and `shortId` → writes config → validates via `xray run -test` → starts `xray` service.
 4. **Hysteria 2.** Installs official binary → generates a 10-year self-signed ECDSA certificate → extracts `pinSHA256` fingerprint → generates random `auth` and `obfs` passwords → configures masquerade → starts `hysteria-server`.
 5. **Lockout-Safe UFW.** Explicitly `allow`s all active SSH ports and all pre-existing listening public services (e.g., `wstunnel 7844/udp`), adds `443/tcp` and `8443/udp`, and only then runs `ufw enable`. Existing services remain uninterrupted.
-6. **Artifact Retrieval.** Downloads client URIs and config backups to your local machine.
+6. **Third CDN contour (only with `--cf-token`).** Installs `wstunnel` and `cloudflared`, writes `wstunnel-cf.service` (listens strictly on `127.0.0.1:8466`), generates/reuses the secret `ws_prefix`, registers `cloudflared` with the token. Existing `443/tcp` and `8443/udp` UFW rules are left untouched.
+7. **Artifact Retrieval.** Downloads client URIs and config backups to your local machine.
 
 **Idempotency.** Secrets are stored on the server in `/root/autovpn/state.json`. Re-running `deploy.sh` will not regenerate existing credentials—UUIDs, keys, and passwords remain intact so active devices won't break. You can safely recreate local `output/*` folders at any time.
 
@@ -99,6 +124,8 @@ output/<host>/
 ├── hysteria2-singbox.txt     # hy2: obfs + insecure + pinSHA256 → sing-box/NekoBox/Hiddify
 ├── hysteria2-v2rayng.txt     # hy2: obfs + insecure, no pinSHA256 → v2rayNG
 ├── hysteria2-clean.txt       # hy2 without obfs/insecure (only works with --no-obfs)
+├── wstunnel-cmd.txt          # only with --cf-token/--cf-domain: ready-to-run wstunnel client command
+├── xray-client-failover.json # only with --cf-token/--cf-domain: 3-contour failover, SOCKS5 10808
 ├── info.txt                  # versions, ports, preserved UFW rules
 ├── server-configs/
 │   ├── xray-config.json      # server config backup (contains private key!)
@@ -128,7 +155,10 @@ All `output/` files are locked down with `chmod 600/700` and excluded via `.giti
 ```bash
 ./tests/smoke.sh                    # syntax check + double dry-run (idempotency)
                                     # + add_user dry-run + config & URI validation
+                                    # + dry-run with --cf-token/--cf-domain (wstunnel-cmd.txt,
+                                    #   xray-client-failover.json, ws_prefix idempotency)
 ./deploy.sh --dry-run demo          # artifacts in output/dryrun-demo/ (TEST-NET-3 IP)
+./deploy.sh --dry-run demo-cf --cf-token dummy_token --cf-domain wst.example.com
 ./add_user.sh --dry-run "TV-Philips" demo
 ```
 
@@ -140,7 +170,7 @@ The smoke test makes zero system changes and requires no remote server—`dry-ru
 - **Hysteria 2** — Uses QUIC with `salamander` obfuscation and masquerade-404; uses a 10-year self-signed ECDSA certificate verified via `pinSHA256`.
 - `insecure=1` in hy2 URIs is **required** for self-signed certificates and remains secure because `pinSHA256` enforces certificate pinning *(except in the `v2rayNG` profile, as v2rayNG does not support pinning)*.
 - **The "clean" hy2 URI** (without obfs/insecure) will not connect by default since `obfs=salamander` is active on the server; it is intended only for `--no-obfs` deployments (noted in `links.txt`).
-- **Secret Storage:** Server-side in `/root/autovpn/` (`0700`), locally in `output/` (`0600`), and never tracked in git (`.gitignore`).
+- **Secret Storage:** Server-side in `/root/autovpn/` (`0700`), locally in `output/` (`0600`), and never tracked in git (`.gitignore`). This includes the CDN contour's `ws_prefix` — it acts as the password for connecting to `wstunnel-cf` and only ever lands in local artifacts.
 
 ## Troubleshooting
 
@@ -151,6 +181,7 @@ ss -tlnp ; ss -ulnp ; ufw status verbose
 ```
 
 Real-world scenario: If your ISP or host blocks TCP from your region, the Xray stack will go down while Hysteria (UDP) stays online—the core advantage of a dual-stack setup.
+When both TCP and UDP to the VPS IP are blocked, the third path is the CDN contour: the client only sees plain HTTPS to Cloudflare (`--cf-token`/`--cf-domain`, see above).
 
 ## Project Structure
 

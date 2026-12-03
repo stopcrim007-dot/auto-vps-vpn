@@ -18,6 +18,10 @@
 #   --xray-port N     TCP порт Xray (default: 443)
 #   --hy-port N       UDP порт Hysteria2 (default: 8443)
 #   --no-obfs         не включать obfs=salamander (совместимость старых hy2-клиентов)
+#   --cf-token <токен>  токен Cloudflare Tunnel: включает третий CDN-контур
+#                       (на сервере: wstunnel-cf на 127.0.0.1:8466 + cloudflared)
+#   --cf-domain <домен> публичный поддомен туннеля контура (напр. wst.cloudllm.dpdns.org)
+#                       --cf-token и --cf-domain передаются только парой
 #   --label <имя>     подпись ссылок (default: auto_vps)
 #   --force           игнорировать конфликт портов и нестандартную ОС
 #   -h|--help         помощь
@@ -52,6 +56,8 @@ LABEL=auto_vps
 FORCE=0
 DRY_RUN=0
 DRY_LABEL=dryrun
+CF_TOKEN=""
+CF_DOMAIN=""
 declare -a POSITIONAL=()
 
 while [[ $# -gt 0 ]]; do
@@ -60,6 +66,8 @@ while [[ $# -gt 0 ]]; do
     --xray-port)  XRAY_PORT=${2:?}; shift 2 ;;
     --hy-port)    HY_PORT=${2:?}; shift 2 ;;
     --no-obfs)    OBFS=0; shift ;;
+    --cf-token)   CF_TOKEN=${2:?}; shift 2 ;;
+    --cf-domain)  CF_DOMAIN=${2:?}; shift 2 ;;
     --label)      LABEL=${2:?}; shift 2 ;;
     --force)      FORCE=1; shift ;;
     --dry-run)    DRY_RUN=1; shift ;;
@@ -77,6 +85,11 @@ SSH_PORT=${POSITIONAL[1]:-22}
 [[ $HY_PORT =~ ^[0-9]+$ ]] || vpn_die "некорректный --hy-port: $HY_PORT"
 [[ $LABEL =~ ^[A-Za-z0-9._-]{1,40}$ ]] || vpn_die "некорректный --label: $LABEL"
 [[ $SSH_PORT =~ ^[0-9]+$ ]] || vpn_die "некорректный ssh-порт: $SSH_PORT"
+if [[ -n $CF_TOKEN || -n $CF_DOMAIN ]]; then
+  [[ -n $CF_TOKEN && -n $CF_DOMAIN ]] || vpn_die "флаги --cf-token и --cf-domain передаются только парой (третий CDN-контур): передано ${CF_TOKEN:+--cf-token}${CF_DOMAIN:+ --cf-domain}"
+  [[ $CF_TOKEN =~ ^[A-Za-z0-9._-]{8,1024}$ ]] || vpn_die "некорректный --cf-token: только латиница/цифры/точка/_/-, длина 8-1024"
+  [[ $CF_DOMAIN =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?\.[A-Za-z]{2,}$ ]] || vpn_die "некорректный --cf-domain: $CF_DOMAIN"
+fi
 if [[ -z $TARGET && $DRY_RUN != 1 ]]; then
   vpn_die "укажите цель: ./deploy.sh user@IP_СЕРВЕРА [ssh_порт] (или --dry-run)"
 fi
@@ -102,6 +115,7 @@ if [[ $DRY_RUN == 1 ]]; then
   LOGF=$OUT_DIR/server-run.log
   AUTOTP_SNI=$SNI AUTOTP_XRAY_PORT=$XRAY_PORT AUTOTP_HY_PORT=$HY_PORT \
   AUTOTP_OBFS=$OBFS AUTOTP_LABEL=$LABEL AUTOTP_DRY_RUN=1 AUTOTP_OUT_DIR=$OUT_DIR \
+  AUTOVPN_CF_TOKEN=$CF_TOKEN AUTOVPN_CF_DOMAIN=$CF_DOMAIN \
     bash "$SERVER_SCRIPT" 2>&1 | tee "$LOGF" \
       || { vpn_die "dry-run провалился (см. $LOGF)"; }
   vpn_parse_result "$LOGF"
@@ -114,14 +128,14 @@ if [[ $DRY_RUN == 1 ]]; then
 fi
 
 # ---------------- основной путь: удалённый деплой ----------------
-vpn_log "Цель: $TARGET (ssh-порт $SSH_PORT), SNI=$SNI, Xray=:$XRAY_PORT/tcp, Hysteria2=:$HY_PORT/udp, obfs=$([[ $OBFS == 1 ]] && echo salamander || echo выключен)"
+vpn_log "Цель: $TARGET (ssh-порт $SSH_PORT), SNI=$SNI, Xray=:$XRAY_PORT/tcp, Hysteria2=:$HY_PORT/udp, obfs=$([[ $OBFS == 1 ]] && echo salamander || echo выключен)$([[ -n $CF_DOMAIN ]] && echo ", CDN-контур=$CF_DOMAIN")"
 vpn_check_ssh
 [[ $FORCE == 1 ]] && AUTOTP_FORCE_OK=1
 
 vpn_prepare_outdir "$HOST"
 LOGF=$OUT_DIR/deploy-$(date +%Y%m%d-%H%M%S).log
 
-ENVS="AUTOTP_SNI=$SNI AUTOTP_XRAY_PORT=$XRAY_PORT AUTOTP_HY_PORT=$HY_PORT AUTOTP_OBFS=$OBFS AUTOTP_FORCE=$FORCE AUTOTP_LABEL=$LABEL"
+ENVS="AUTOTP_SNI=$SNI AUTOTP_XRAY_PORT=$XRAY_PORT AUTOTP_HY_PORT=$HY_PORT AUTOTP_OBFS=$OBFS AUTOTP_FORCE=$FORCE AUTOTP_LABEL=$LABEL AUTOVPN_CF_TOKEN=$CF_TOKEN AUTOVPN_CF_DOMAIN=$CF_DOMAIN"
 vpn_log "выполняю установку на сервере (может занять несколько минут)... полный лог: $LOGF"
 if ! vpn_run_remote_script "$SERVER_SCRIPT" "$ENVS" "$LOGF"; then
   echo "--- последние 25 строк лога сервера: ---" >&2

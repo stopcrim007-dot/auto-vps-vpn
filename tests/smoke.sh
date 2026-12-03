@@ -74,6 +74,50 @@ check_link "$(cat output/dryrun-smoke/users/TV-Philips/links.txt 2>/dev/null || 
 # права
 stat -c '%a' output/dryrun-smoke/links.txt | grep -q 600 && ok "chmod 600 на links.txt" || ko "chmod links.txt"
 
+echo "== 7. CDN-контур (--cf-token/--cf-domain, dry-run) =="
+rm -rf output/dryrun-cfsmoke
+./deploy.sh --dry-run cfsmoke --cf-token dummy_token --cf-domain wst.example.com > /tmp/avpn-drycf1.log 2>&1 \
+  && ok "deploy dry-run cf #1" || { ko "deploy dry-run cf #1"; tail -30 /tmp/avpn-drycf1.log; }
+if [[ -f output/dryrun-cfsmoke/wstunnel-cmd.txt ]]; then
+  ok "wstunnel-cmd.txt создан"
+  grep -q 'wss://wst\.example\.com:443' output/dryrun-cfsmoke/wstunnel-cmd.txt \
+    && grep -q -- '--tls-ech-enable' output/dryrun-cfsmoke/wstunnel-cmd.txt \
+    && grep -Eq -- '-P [0-9a-f]{32}' output/dryrun-cfsmoke/wstunnel-cmd.txt \
+    && grep -Eq -- '-c 4' output/dryrun-cfsmoke/wstunnel-cmd.txt \
+    && ok "wstunnel-cmd.txt: домен/ECH/префикс/пул на месте" || ko "wstunnel-cmd.txt: содержимое"
+else ko "wstunnel-cmd.txt не создан"; fi
+jq -e '
+  .inbounds[0].protocol == "socks" and .inbounds[0].port == 10808 and .inbounds[0].settings.udp == true and
+  ([.outbounds[].tag] == ["proxy-cf-ech","proxy-direct-tcp","proxy-hysteria-udp"]) and
+  (.outbounds[0].streamSettings.realitySettings | has("publicKey") and has("shortId")) and
+  (.burstObservatory.pingConfig.interval == "10s") and
+  (.routing.balancers[0].strategy.type == "leastPing") and
+  (.routing.balancers[0].fallbackTag == "proxy-cf-ech") and
+  (.routing.rules[0].inboundTag == ["socks-in"])
+' output/dryrun-cfsmoke/xray-client-failover.json >/dev/null 2>&1 \
+  && ok "xray-client-failover.json валиден и схема корректна (jq)" || ko "xray-client-failover.json"
+grep -q '3-контурный failover' output/dryrun-cfsmoke/links.txt 2>/dev/null \
+  && ok "links.txt: инструкция 3-контурного режима" || ko "links.txt: нет инструкции 3-контурного режима"
+w1=$(jq -r '.ws_prefix // ""' output/dryrun-cfsmoke/.state/state.json 2>/dev/null)
+[[ ${w1:-} =~ ^[0-9a-f]{32}$ ]] && ok "ws_prefix (32 hex) сохранён в state.json" || ko "ws_prefix в state.json"
+./deploy.sh --dry-run cfsmoke --cf-token dummy_token --cf-domain wst.example.com > /tmp/avpn-drycf2.log 2>&1 \
+  || ko "deploy dry-run cf #2"
+w2=$(jq -r '.ws_prefix // ""' output/dryrun-cfsmoke/.state/state.json 2>/dev/null)
+[[ -n $w1 && "$w1" == "$w2" ]] && ok "ws_prefix идемпотентен при повторном запуске" || ko "ws_prefix перегенерирован! (идемпотентность нарушена)"
+if command -v xray >/dev/null 2>&1 || [[ -x $HOME/.local/bin/xray ]]; then
+  X=$(command -v xray || echo "$HOME/.local/bin/xray")
+  "$X" run -test -config output/dryrun-cfsmoke/xray-client-failover.json >/dev/null 2>&1 \
+    && ok "xray run -test: failover-конфиг принят" || ko "xray run -test отверг failover-конфиг"
+else
+  echo "  [skip] xray локально не установлен — failover-конфиг проверен только jq"
+fi
+./deploy.sh --dry-run badcf --cf-token only_token > /tmp/avpn-badcf.log 2>&1 \
+  && ko "принят --cf-token без --cf-domain (ожидалась ошибка)" || ok "ошибка при --cf-token без --cf-domain"
+./deploy.sh --dry-run badcf --cf-domain only.example.com > /dev/null 2>&1 \
+  && ko "принят --cf-domain без --cf-token (ожидалась ошибка)" || ok "ошибка при --cf-domain без --cf-token"
+grep -q 'только парой' /tmp/avpn-badcf.log 2>/dev/null && ok "текст ошибки про пару флагов понятный" || ko "текст ошибки про пару флагов"
+rm -rf output/dryrun-badcf
+
 echo
 if [[ $fail == 0 ]]; then echo "СМОК: ALL PASS"; else echo "СМОК: ЕСТЬ ОШИБКИ"; fi
 exit $fail

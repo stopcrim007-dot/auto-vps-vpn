@@ -61,6 +61,8 @@ git clone https://github.com/stopcrim007-dot/auto_vps-vpn.git && cd auto_vps-vpn
 ./deploy.sh my-vps-alias                      # алиас из ~/.ssh/config
 ./deploy.sh root@198.51.100.7 --sni www.microsoft.com --label my-vpn
 ./deploy.sh root@198.51.100.7 --no-obfs       # Hysteria без obfs
+./deploy.sh root@198.51.100.7 --cf-token '<токен Cloudflare Tunnel>' --cf-domain wst.example.com
+                                               # + третий CDN-контур (Cloudflare Tunnel + wstunnel)
 ```
 
 Готовые ссылки появятся в консоли и в директории `output/<хост>/` — их можно сразу
@@ -74,9 +76,31 @@ git clone https://github.com/stopcrim007-dot/auto_vps-vpn.git && cd auto_vps-vpn
 | `--xray-port N` | TCP-порт Xray (default: `443`) |
 | `--hy-port N` | UDP-порт Hysteria 2 (default: `8443`) |
 | `--no-obfs` | отключить `obfs=salamander` (совместимость со старыми hy2-клиентами) |
+| `--cf-token <токен>` | токен Cloudflare Tunnel: включает третий CDN-контур (`wstunnel-cf` + `cloudflared`). Передаётся **только парой** с `--cf-domain` |
+| `--cf-domain <домен>` | публичный поддомен туннеля контура (напр. `wst.example.com`) — используется в клиентских артефактах |
 | `--label <имя>` | подпись в ссылках (default: `auto_vps`) |
 | `--force` | игнорировать конфликт портов и нестандартную ОС |
 | `--dry-run [метка]` | полная локальная генерация конфигов и ссылок без SSH и без изменений системы |
+
+### Третий CDN-контур (`--cf-token` + `--cf-domain`)
+
+Нужен, когда публичный IP VPS недоступен клиенту (гео-блокировки/DPI провайдера).
+На сервере ставятся `wstunnel` и `cloudflared`, создаётся юнит `wstunnel-cf.service`
+(`ws://127.0.0.1:8466` — строго loopback, `--restrict-to 127.0.0.1:22/443`, секретный
+префикс пути `-r`). Новые публичные порты в UFW **не открываются**: туннель — исходящее
+соединение к Cloudflare. Секрет `ws_prefix` генерируется один раз и хранится в `state.json`.
+
+```text
+клиент → wss://<cf-domain>:443 (Cloudflare edge + ECH) → Cloudflare Tunnel
+       → wstunnel-cf (127.0.0.1:8466) → VPS 127.0.0.1:443 (REALITY) → интернет
+```
+
+В `output/<host>/` дополнительно появляются `wstunnel-cmd.txt` (готовая команда
+wstunnel-клиента с ECH, DoH, префиксом `-P` и пулом соединений) и
+`xray-client-failover.json` — клиентский конфиг SOCKS5 `127.0.0.1:10808` с тремя
+контурами (`proxy-cf-ech` / `proxy-direct-tcp` / `proxy-hysteria-udp`) и автоматическим
+выбором лучшего по пингу (`burstObservatory` + `leastPing`, fallback `proxy-cf-ech`).
+Без этих флагов `deploy.sh` работает строго по-старому: два контура.
 
 ## Как именно проходит установка
 
@@ -93,7 +117,11 @@ git clone https://github.com/stopcrim007-dot/auto_vps-vpn.git && cd auto_vps-vpn
    слушающих публичных сервисов (например, `wstunnel 7844/udp`), затем
    `443/tcp` и `8443/udp`, и только после этого `enable`. Ни один существующий
    сервис не блокируется.
-6. **Возврат результата.** Клиентские ссылки и копии конфигов скачиваются на локальный ПК.
+6. **Третий CDN-контур (только при `--cf-token`).** Установка `wstunnel` и
+   `cloudflared`, юнит `wstunnel-cf.service` (слушает строго `127.0.0.1:8466`),
+   генерация/переиспользование секретного `ws_prefix`, регистрация `cloudflared`
+   по токену. Существующие правила UFW для `443/tcp` и `8443/udp` не трогаются.
+7. **Возврат результата.** Клиентские ссылки и копии конфигов скачиваются на локальный ПК.
 
 **Идемпотентность.** Секреты хранятся на сервере в `/root/autovpn/state.json`.
 Повторный запуск `deploy.sh` ничего не перегенерирует: UUID, ключи и пароли
@@ -124,6 +152,8 @@ output/<host>/
 ├── hysteria2-singbox.txt     # hy2: obfs + insecure + pinSHA256 → sing-box/NekoBox/Hiddify
 ├── hysteria2-v2rayng.txt     # hy2: obfs + insecure, без pinSHA256 → v2rayNG
 ├── hysteria2-clean.txt       # hy2 без obfs/insecure (рабочая только при --no-obfs)
+├── wstunnel-cmd.txt          # только с --cf-token/--cf-domain: готовая команда wstunnel-клиента
+├── xray-client-failover.json # только с --cf-token/--cf-domain: 3-контурный failover SOCKS5 10808
 ├── info.txt                  # версии, порты, какие порты UFW сохранены
 ├── server-configs/
 │   ├── xray-config.json      # резервная копия серверного конфига (содержит приватный ключ!)
@@ -156,7 +186,10 @@ output/<host>/
 ```bash
 ./tests/smoke.sh                    # синтаксис + двойной dry-run (идемпотентность)
                                     # + add_user dry-run + валидация конфигов и ссылок
+                                    # + dry-run с --cf-token/--cf-domain (wstunnel-cmd.txt,
+                                    #   xray-client-failover.json, идемпотентность ws_prefix)
 ./deploy.sh --dry-run demo          # артефакты в output/dryrun-demo/ (TEST-NET-3 адрес)
+./deploy.sh --dry-run demo-cf --cf-token dummy_token --cf-domain wst.example.com
 ./add_user.sh --dry-run "TV-Philips" demo
 ```
 
@@ -177,7 +210,8 @@ Smoke-тест ничего не меняет в системе и не треб
   что на сервере включён `obfs=salamander`; она генерируется для деплоя с флагом
   `--no-obfs`. В `links.txt` есть соответствующее предупреждение.
 - **Хранение секретов:** на сервере — `/root/autovpn/` (`0700`), локально — `output/` (`0600`),
-  в git — никогда (`.gitignore`).
+  в git — никогда (`.gitignore`). Сюда же входит `ws_prefix` CDN-контура: он является
+  паролем для подключения к `wstunnel-cf` и попадает только в локальные артефакты.
 
 ## Диагностика
 
@@ -189,6 +223,9 @@ ss -tlnp ; ss -ulnp ; ufw status verbose
 
 Практический кейс: если хостинг блокирует TCP из вашего региона — Xray-контур
 будет недоступен, но Hysteria (UDP) продолжит работать. В этом и заключается смысл двух контуров.
+Если блокировки хостинга и DPI провайдера закрывают и TCP, и UDP к IP VPS — третьим
+путём работает CDN-контур: клиент видит только обычный HTTPS к Cloudflare
+(`--cf-token`/`--cf-domain`, см. выше).
 
 ## Структура проекта
 

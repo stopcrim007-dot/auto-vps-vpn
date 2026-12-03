@@ -17,6 +17,10 @@
 #                     конфиги/секреты в AUTOTP_OUT_DIR (для локального теста)
 #   AUTOTP_OUT_DIR    каталог артефактов для DRY_RUN
 #   AUTOTP_LABEL      подпись-фрагмент ссылок (по умолчанию auto_vps)
+#   AUTOVPN_CF_TOKEN  токен Cloudflare Tunnel — включает третий CDN-контур
+#                     (wstunnel-cf на 127.0.0.1:8466 + cloudflared); без него
+#                     скрипт работает строго по-старому (2 контура)
+#   AUTOVPN_CF_DOMAIN публичный поддомен туннеля контура для клиентских артефактов
 #
 # Идемпотентность:
 #   Секреты хранятся в /root/autovpn/state.json (chmod 600) и повторно
@@ -44,12 +48,16 @@ FORCE=${AUTOTP_FORCE:-0}
 DRY_RUN=${AUTOTP_DRY_RUN:-0}
 OUT_DIR=${AUTOTP_OUT_DIR:-}
 LABEL=${AUTOTP_LABEL:-auto_vps}
+CF_TOKEN=${AUTOVPN_CF_TOKEN:-}
+CF_DOMAIN=${AUTOVPN_CF_DOMAIN:-}
 
 [[ $SNI  =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?\.[A-Za-z]{2,}$ ]] || die "некорректный SNI: $SNI"
 [[ $XRAY_PORT =~ ^[0-9]+$ ]] && (( XRAY_PORT >= 1 && XRAY_PORT <= 65535 )) || die "некорректный AUTOTP_XRAY_PORT: $XRAY_PORT"
 [[ $HY_PORT   =~ ^[0-9]+$ ]] && (( HY_PORT   >= 1 && HY_PORT   <= 65535 )) || die "некорректный AUTOTP_HY_PORT: $HY_PORT"
 [[ $OBFS =~ ^[01]$ && $FORCE =~ ^[01]$ && $DRY_RUN =~ ^[01]$ ]] || die "AUTOTP_OBFS/AUTOTP_FORCE/AUTOTP_DRY_RUN должны быть 0 или 1"
 [[ $LABEL =~ ^[A-Za-z0-9._-]{1,40}$ ]] || die "некорректный AUTOTP_LABEL: $LABEL"
+[[ -z $CF_TOKEN  || $CF_TOKEN  =~ ^[A-Za-z0-9._-]{8,1024}$ ]] || die "некорректный AUTOVPN_CF_TOKEN"
+[[ -z $CF_DOMAIN || $CF_DOMAIN =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?\.[A-Za-z]{2,}$ ]] || die "некорректный AUTOVPN_CF_DOMAIN: $CF_DOMAIN"
 
 XRAY_CONFIG=/usr/local/etc/xray/config.json
 HY_DIR=/etc/hysteria
@@ -265,6 +273,134 @@ WantedBy=multi-user.target
 UNIT
   fi
   log "Hysteria установлена ($ver), unit hysteria-server.service"
+}
+
+# ---------------- третий CDN-контур: Cloudflare Tunnel + wstunnel ----------------
+# Включается только при AUTOVPN_CF_TOKEN. Серверная часть: wstunnel-cf со
+# секретным префиксом пути (-r <ws_prefix>) на ws://127.0.0.1:8466 (строго loopback,
+# restrict-to 22/443) + cloudflared (исходящий QUIC/HTTP2 к Cloudflare — UFW не трогается).
+# Клиент добирается до сервера через публичный edge: wss://<cf_domain>:443/<ws_prefix>/...
+CF_ENABLED=0
+CF_PORT=8466
+WS_PREFIX=""
+
+ensure_ws_prefix(){
+  WS_PREFIX=$(jq -r '.ws_prefix // empty' "$STATE" 2>/dev/null || true)
+  if [[ -z $WS_PREFIX ]]; then
+    WS_PREFIX=$(openssl rand -hex 16)
+    local tmp="$STATE.autovpn.tmp"
+    jq --arg wp "$WS_PREFIX" '. + {ws_prefix: $wp}' "$STATE" > "$tmp" \
+      || die "не удалось добавить ws_prefix в $STATE"
+    mv "$tmp" "$STATE"; chmod 600 "$STATE"
+    log "сгенерирован новый ws_prefix для CDN-контура (сохранён в state.json)"
+  else
+    log "ws_prefix переиспользован из state.json (идемпотентный запуск)"
+  fi
+}
+
+install_wstunnel(){
+  if [[ -x /usr/local/bin/wstunnel ]]; then
+    log "wstunnel уже установлен: $(/usr/local/bin/wstunnel --version 2>/dev/null | head -1)"
+    return
+  fi
+  if [[ $DRY_RUN == 1 ]]; then
+    log "ПЛАН: установить wstunnel (релиз erebe/wstunnel, linux_amd64) в /usr/local/bin/wstunnel"
+    return
+  fi
+  log "установка wstunnel (официальный релиз erebe/wstunnel)..."
+  local json tag url tmpd
+  json=$(curl -fsSL https://api.github.com/repos/erebe/wstunnel/releases/latest) \
+    || die "не удалось получить информацию о релизе wstunnel"
+  tag=$(jq -r .tag_name <<<"$json")
+  url=$(jq -r '.assets[].browser_download_url' <<<"$json" | grep -E '_linux_amd64\.tar\.gz$' | head -1)
+  [[ -n $url ]] || die "не найден релизный архив wstunnel linux_amd64.tar.gz (тег $tag)"
+  tmpd=$(mktemp -d)
+  curl -fL --retry 3 "$url" -o "$tmpd/wstunnel.tgz" || { rm -rf "$tmpd"; die "не удалось скачать wstunnel"; }
+  tar -xzf "$tmpd/wstunnel.tgz" -C "$tmpd" wstunnel || { rm -rf "$tmpd"; die "не удалось распаковать wstunnel"; }
+  install -m 755 "$tmpd/wstunnel" /usr/local/bin/wstunnel
+  rm -rf "$tmpd"
+  log "wstunnel $tag установлен в /usr/local/bin/wstunnel"
+}
+
+install_cloudflared_service(){
+  if ! command -v cloudflared >/dev/null 2>&1; then
+    if [[ $DRY_RUN == 1 ]]; then
+      log "ПЛАН: установить cloudflared (релиз cloudflare/cloudflared, cloudflared-linux-amd64.deb)"
+    else
+      log "установка cloudflared (последний релиз cloudflare/cloudflared)..."
+      if curl -fL --retry 3 https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb -o /tmp/autovpn-cloudflared.deb \
+         && DEBIAN_FRONTEND=noninteractive dpkg -i /tmp/autovpn-cloudflared.deb >/dev/null; then
+        rm -f /tmp/autovpn-cloudflared.deb
+      else
+        rm -f /tmp/autovpn-cloudflared.deb
+        curl -fL --retry 3 https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o /tmp/autovpn-cloudflared \
+          && install -m 755 /tmp/autovpn-cloudflared /usr/local/bin/cloudflared \
+          && rm -f /tmp/autovpn-cloudflared \
+          || die "не удалось установить cloudflared"
+      fi
+    fi
+  else
+    log "cloudflared уже установлен: $(cloudflared --version 2>/dev/null | head -1)"
+  fi
+  if systemctl list-unit-files 2>/dev/null | grep -q '^cloudflared'; then
+    log "служба cloudflared уже зарегистрирована — токен не переустанавливаю"
+  elif [[ $DRY_RUN == 1 ]]; then
+    log "ПЛАН: cloudflared service install *** (регистрация службы по токену)"
+  else
+    log "регистрация службы cloudflared по токену..."
+    cloudflared service install "$CF_TOKEN" || die "cloudflared service install не удался"
+  fi
+}
+
+write_wstunnel_cf_unit(){
+  if [[ $DRY_RUN == 1 ]]; then
+    log "ПЛАН: unit wstunnel-cf.service: wstunnel server ws://127.0.0.1:$CF_PORT --restrict-to 127.0.0.1:443 --restrict-to 127.0.0.1:22 -r *** (секретный префикс пути)"
+    return
+  fi
+  cat > /etc/systemd/system/wstunnel-cf.service <<UNIT
+[Unit]
+Description=wstunnel server for Cloudflare Tunnel (auto_vps-vpn)
+After=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/wstunnel server ws://127.0.0.1:$CF_PORT --restrict-to 127.0.0.1:443 --restrict-to 127.0.0.1:22 -r $WS_PREFIX
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+  log "записан /etc/systemd/system/wstunnel-cf.service (слушает строго 127.0.0.1:$CF_PORT)"
+}
+
+setup_cf_contour(){
+  if [[ -z $CF_TOKEN ]]; then
+    log "CDN-контур не запрошен (AUTOVPN_CF_TOKEN пуст) — строгая старая схема: 2 контура"
+    return
+  fi
+  ensure_ws_prefix
+  install_wstunnel
+  write_wstunnel_cf_unit
+  install_cloudflared_service
+  if [[ $DRY_RUN == 1 ]]; then
+    log "ПЛАН: enable + restart cloudflared и wstunnel-cf; проверка слушания 127.0.0.1:$CF_PORT"
+  else
+    systemctl daemon-reload
+    systemctl enable cloudflared  >/dev/null 2>&1 || warn "не удалось enable cloudflared"
+    systemctl enable wstunnel-cf  >/dev/null 2>&1 || warn "не удалось enable wstunnel-cf"
+    systemctl restart cloudflared || warn "не удалось restart cloudflared"
+    systemctl restart wstunnel-cf || die "не удалось restart wstunnel-cf"
+    sleep 1
+    systemctl is-active --quiet wstunnel-cf || { journalctl -u wstunnel-cf -n 15 --no-pager >&2 || true; die "служба wstunnel-cf не активна"; }
+    local ok=0
+    for _ in 1 2 3 4 5; do
+      ss -Htln | awk -v p=":$CF_PORT" '$4 ~ p"$"' | grep -q . && { ok=1; break; }
+      sleep 1
+    done
+    [[ $ok == 1 ]] || die "wstunnel-cf не слушает 127.0.0.1:$CF_PORT"
+    log "wstunnel-cf активен, слушает 127.0.0.1:$CF_PORT (restrict-to 22/443)"
+  fi
+  CF_ENABLED=1
 }
 
 # ---------------- секреты: state.json / усыновление существующих конфигов ----------------
@@ -525,6 +661,7 @@ write_xray_config
 ensure_hy_cert
 write_hy_config
 configure_ufw
+setup_cf_contour
 
 XRAY_VER=""; HY_VER=""
 [[ -n $XRAY_BIN ]] && XRAY_VER=$("$XRAY_BIN" version | head -1)
@@ -551,11 +688,13 @@ RESULT_JSON=$(jq -nc \
   --arg config_xray_b64 "$(base64 -w0 "$CFG_XRAY_OUT")" \
   --arg config_hy_b64 "$(base64 -w0 "$CFG_HY_OUT")" \
   --arg link_host "$LINK_HOST" \
+  --arg cf_domain "$CF_DOMAIN" --arg ws_prefix "$WS_PREFIX" --argjson cf_enabled "$CF_ENABLED" \
   '{xray_uuid:$xray_uuid, xray_public:$xray_public, xray_shortid:$xray_shortid, sni:$sni,
     hy_auth:$hy_auth, hy_obfs_pw:$hy_obfs_pw, hy_pin:$hy_pin, label:$label,
     xray_port:$xray_port, hy_port:$hy_port, obfs:$obfs, xray_ver:$xray_ver, hy_ver:$hy_ver,
     ssh_ports:$ssh_ports, keep_tcp:$keep_tcp, keep_udp:$keep_udp, ufw:$ufw, created:$created,
     dry_run:$dry_run, reused_xray:$reused_xray, reused_hy:$reused_hy, link_host:$link_host,
+    cf_enabled:$cf_enabled, cf_domain:$cf_domain, ws_prefix:$ws_prefix,
     config_xray_b64:$config_xray_b64, config_hy_b64:$config_hy_b64}')
 
 echo "###AUTOVPN_RESULT###$RESULT_JSON"
