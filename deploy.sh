@@ -129,8 +129,11 @@ fi
 
 # ---------------- основной путь: удалённый деплой ----------------
 vpn_log "Цель: $TARGET (ssh-порт $SSH_PORT), SNI=$SNI, Xray=:$XRAY_PORT/tcp, Hysteria2=:$HY_PORT/udp, obfs=$([[ $OBFS == 1 ]] && echo salamander || echo выключен)$([[ -n $CF_DOMAIN ]] && echo ", CDN-контур=$CF_DOMAIN")"
+# Флаг должен быть установлен ДО vpn_check_ssh: lib_common.sh читает его при
+# проверке ОС (иначе --force не обходил проверку Ubuntu/Debian).
+# shellcheck disable=SC2034
+[[ $FORCE == 1 ]] && export AUTOTP_FORCE_OK=1
 vpn_check_ssh
-[[ $FORCE == 1 ]] && AUTOTP_FORCE_OK=1
 
 vpn_prepare_outdir "$HOST"
 LOGF=$OUT_DIR/deploy-$(date +%Y%m%d-%H%M%S).log

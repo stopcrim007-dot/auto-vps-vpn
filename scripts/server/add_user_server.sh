@@ -67,7 +67,7 @@ find_xray
 
 gen_uuid(){
   if [[ -n $XRAY_BIN ]]; then "$XRAY_BIN" uuid
-  else uuidgen 2>/dev/null | tr 'A-Z' 'a-z' || cat /proc/sys/kernel/random/uuid
+  else uuidgen 2>/dev/null | tr '[:upper:]' '[:lower:]' || cat /proc/sys/kernel/random/uuid
   fi
 }
 x25519_pub_from_priv(){ "$XRAY_BIN" x25519 -i "$1" | sed -n 's/^Password (PublicKey): //p; s/^PublicKey: //p' | head -1; }
@@ -120,6 +120,10 @@ if [[ -n $XRAY_BIN ]] && ! "$XRAY_BIN" run -test -config "$TMP" >/dev/null; then
 fi
 cp -a "$XRAY_CONFIG" "$XRAY_CONFIG.bak.$(date +%s)"
 mv "$TMP" "$XRAY_CONFIG"
+if [[ $DRY_RUN != 1 ]]; then
+  # xray.service работает под User=nobody — конфиг должен быть читаем сервисом
+  chown nobody "$XRAY_CONFIG" 2>/dev/null || true
+fi
 chmod 600 "$XRAY_CONFIG"
 CLIENTS_TOTAL=$(jq '.inbounds[0].settings.clients | length' "$XRAY_CONFIG")
 log "добавлен UUID $NEW_UUID (всего клиентов Xray: $CLIENTS_TOTAL)"

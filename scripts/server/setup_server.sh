@@ -101,7 +101,7 @@ find_xray(){
 
 gen_uuid(){
   if [[ -n $XRAY_BIN ]]; then "$XRAY_BIN" uuid
-  else uuidgen 2>/dev/null | tr 'A-Z' 'a-z' || cat /proc/sys/kernel/random/uuid
+  else uuidgen 2>/dev/null | tr '[:upper:]' '[:lower:]' || cat /proc/sys/kernel/random/uuid
   fi
 }
 
@@ -182,31 +182,13 @@ enable_bbr(){
   log "текущие значения: congestion=$(sysctl -n net.ipv4.tcp_congestion_control) qdisc=$(sysctl -n net.core.default_qdisc)"
 }
 
-install_xray(){
-  if [[ $DRY_RUN == 1 ]]; then find_xray; return; fi
-  find_xray
-  if [[ -n $XRAY_BIN ]]; then
-    log "Xray уже установлен: $("$XRAY_BIN" version | head -1)"
-    return
+write_xray_unit(){
+  # Идемпотентно: пишем unit только если его ещё нет (файл или регистрация в systemd)
+  local unit=/etc/systemd/system/xray.service
+  if [[ -f $unit ]] || systemctl list-unit-files 2>/dev/null | grep -q '^xray\.service'; then
+    return 0
   fi
-  log "установка Xray-core (официальный XTLS/Xray-install)..."
-  if curl -fsSL https://github.com/XTLS/Xray-install/raw/main/install-release.sh -o /tmp/autovpn-xray-install.sh \
-     && bash /tmp/autovpn-xray-install.sh @ install; then
-    find_xray; [[ -n $XRAY_BIN ]] && return
-  fi
-  warn "официальный установщик не удался — ставлю бинарник последнего релиза с GitHub вручную"
-  local json tag url tmpd
-  json=$(curl -fsSL https://api.github.com/repos/XTLS/Xray-core/releases/latest) || die "не удалось получить информацию о релизе Xray"
-  tag=$(jq -r .tag_name <<<"$json")
-  url=$(jq -r '.assets[].browser_download_url' <<<"$json" | grep -E 'xray-linux-64\.zip$' | head -1)
-  [[ -n $url ]] || die "не найден релизный архив xray-linux-64.zip (тег $tag)"
-  tmpd=$(mktemp -d)
-  curl -fL --retry 3 "$url" -o "$tmpd/xray.zip" || { rm -rf "$tmpd"; die "не удалось скачать Xray"; }
-  unzip -o -q "$tmpd/xray.zip" -d "$tmpd" xray || true
-  install -m 755 "$tmpd/xray" /usr/local/bin/xray
-  rm -rf "$tmpd"
-  mkdir -p /usr/local/etc/xray
-  cat > /etc/systemd/system/xray.service <<'UNIT'
+  cat > "$unit" <<'UNIT'
 [Unit]
 Description=Xray Service (auto_vps-vpn)
 Documentation=https://github.com/xtls
@@ -226,14 +208,67 @@ LimitNOFILE=1000000
 [Install]
 WantedBy=multi-user.target
 UNIT
+  log "записан unit $unit"
+}
+
+install_xray(){
+  if [[ $DRY_RUN == 1 ]]; then find_xray; return; fi
+  find_xray
+  if [[ -n $XRAY_BIN ]]; then
+    log "Xray уже установлен: $("$XRAY_BIN" version | head -1)"
+    write_xray_unit   # бинарник мог достаться без unit (ручная установка/удаление unit)
+    return
+  fi
+  log "установка Xray-core (официальный XTLS/Xray-install)..."
+  if curl -fsSL https://github.com/XTLS/Xray-install/raw/main/install-release.sh -o /tmp/autovpn-xray-install.sh \
+     && bash /tmp/autovpn-xray-install.sh @ install; then
+    find_xray; [[ -n $XRAY_BIN ]] && return
+  fi
+  warn "официальный установщик не удался — ставлю бинарник последнего релиза с GitHub вручную"
+  local json tag url tmpd
+  json=$(curl -fsSL https://api.github.com/repos/XTLS/Xray-core/releases/latest) || die "не удалось получить информацию о релизе Xray"
+  tag=$(jq -r .tag_name <<<"$json")
+  url=$(jq -r '.assets[].browser_download_url' <<<"$json" | grep -E 'xray-linux-64\.zip$' | head -1)
+  [[ -n $url ]] || die "не найден релизный архив xray-linux-64.zip (тег $tag)"
+  tmpd=$(mktemp -d)
+  curl -fL --retry 3 "$url" -o "$tmpd/xray.zip" || { rm -rf "$tmpd"; die "не удалось скачать Xray"; }
+  unzip -o -q "$tmpd/xray.zip" -d "$tmpd" xray || true
+  install -m 755 "$tmpd/xray" /usr/local/bin/xray
+  rm -rf "$tmpd"
+  mkdir -p /usr/local/etc/xray
+  write_xray_unit
   find_xray; [[ -n $XRAY_BIN ]] || die "Xray не установлен"
   log "Xray $tag установлен вручную"
+}
+
+write_hysteria_unit(){
+  # Идемпотентно: пишем unit только если он ещё не зарегистрирован
+  local unit=/etc/systemd/system/hysteria-server.service
+  if [[ -f $unit ]] || systemctl list-unit-files 2>/dev/null | grep -q '^hysteria-server'; then
+    return 0
+  fi
+  cat > "$unit" <<'UNIT'
+[Unit]
+Description=Hysteria 2 server (auto_vps-vpn)
+After=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/hysteria server -c /etc/hysteria/config.yaml
+Restart=always
+RestartSec=2
+LimitNOFILE=1048576
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+  log "записан unit $unit"
 }
 
 install_hysteria(){
   if [[ $DRY_RUN == 1 ]]; then return; fi
   if command -v hysteria >/dev/null 2>&1 || systemctl list-unit-files 2>/dev/null | grep -q '^hysteria-server'; then
     log "Hysteria уже установлена: $(hysteria version 2>/dev/null | sed -n 's/.*Hysteria \([0-9][^ ]*\).*/\1/p' | head -1)"
+    write_hysteria_unit   # бинарник мог достаться без unit — иначе enable/restart упадёт
     return
   fi
   log "установка Hysteria2 (последний релиз HyNetworks/hysteria)..."
@@ -256,22 +291,7 @@ install_hysteria(){
     ver="(get.hy2.sh)"
   fi
   mkdir -p "$HY_DIR"
-  if ! systemctl list-unit-files 2>/dev/null | grep -q '^hysteria-server'; then
-    cat > /etc/systemd/system/hysteria-server.service <<'UNIT'
-[Unit]
-Description=Hysteria 2 server (auto_vps-vpn)
-After=network-online.target
-
-[Service]
-ExecStart=/usr/local/bin/hysteria server -c /etc/hysteria/config.yaml
-Restart=always
-RestartSec=2
-LimitNOFILE=1048576
-
-[Install]
-WantedBy=multi-user.target
-UNIT
-  fi
+  write_hysteria_unit
   log "Hysteria установлена ($ver), unit hysteria-server.service"
 }
 
@@ -491,6 +511,15 @@ write_xray_config(){
       }],
       outbounds: [{protocol: "freedom", tag: "direct"}]
     }' > "$tmp" || die "jq не смог собрать config.json"
+  # Повторный запуск: сохраняем дополнительных клиентов, добавленных add_user.sh
+  # (иначе перегенерация конфига молча удалила бы их). Дубли исключаются unique_by(.id).
+  if [[ $DRY_RUN != 1 && -f $CFG_XRAY_OUT ]]; then
+    local extra
+    extra=$(jq -c '.inbounds[0].settings.clients // []' "$CFG_XRAY_OUT" 2>/dev/null || echo '[]')
+    jq --argjson extra "$extra" \
+      '.inbounds[0].settings.clients = ((.inbounds[0].settings.clients + $extra) | unique_by(.id))' \
+      "$tmp" > "$tmp.merge" && mv "$tmp.merge" "$tmp"
+  fi
   if [[ -n $XRAY_BIN ]]; then
     if ! "$XRAY_BIN" run -test -config "$tmp" >/dev/null; then
       rm -f "$tmp"; die "xray -test отверг новый config.json"
@@ -500,6 +529,11 @@ write_xray_config(){
     cp -a "$CFG_XRAY_OUT" "$CFG_XRAY_OUT.bak.$(date +%s)"
   fi
   mv "$tmp" "$CFG_XRAY_OUT"
+  if [[ $DRY_RUN != 1 ]]; then
+    # xray.service работает под User=nobody — конфиг должен быть читаем сервисом,
+    # иначе root:root 600 ломает запуск (EACCES) на чистом сервере.
+    chown nobody "$CFG_XRAY_OUT" 2>/dev/null || true
+  fi
   chmod 600 "$CFG_XRAY_OUT"
   log "записан $CFG_XRAY_OUT"
   if [[ $DRY_RUN == 1 ]]; then return; fi
@@ -582,6 +616,20 @@ write_hy_config(){
   log "служба hysteria-server активна, слушает $HY_PORT/udp"
 }
 
+enable_fail2ban(){
+  if [[ $DRY_RUN == 1 ]]; then
+    log "ПЛАН: установить и включить fail2ban (защита sshd по умолчанию)"
+    return
+  fi
+  if ! command -v fail2ban >/dev/null 2>&1; then
+    apt-get install -y -qq fail2ban >/dev/null 2>&1 \
+      || { warn "не удалось установить fail2ban — пропускаю"; return; }
+  fi
+  systemctl enable --now fail2ban >/dev/null 2>&1 \
+    || warn "не удалось включить fail2ban — проверьте вручную"
+  log "fail2ban включён (stock-конфиг, jail sshd активен по умолчанию)"
+}
+
 # ---------------- UFW ----------------
 SSH_PORTS=""; KEEP_TCP=""; KEEP_UDP=""; UFW_SUMMARY=""
 
@@ -660,6 +708,7 @@ load_or_create_secrets
 write_xray_config
 ensure_hy_cert
 write_hy_config
+enable_fail2ban
 configure_ufw
 setup_cf_contour
 

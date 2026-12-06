@@ -63,8 +63,9 @@ vpn_run_remote_script(){
   fi
   "${cmd[@]}" 2>&1 | tee "$outfile"
   local rc=${PIPESTATUS[0]}
+  # shellcheck disable=SC2086
   ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new -p "$SSH_PORT" "$TARGET" "rm -f $remote" 2>/dev/null || true
-  return $rc
+  return "$rc"
 }
 
 # Разбор ###AUTOVPN_RESULT###<json> из файла вывода.
