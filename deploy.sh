@@ -20,7 +20,7 @@
 #   --no-obfs         не включать obfs=salamander (совместимость старых hy2-клиентов)
 #   --cf-token <токен>  токен Cloudflare Tunnel: включает третий CDN-контур
 #                       (на сервере: wstunnel-cf на 127.0.0.1:8466 + cloudflared)
-#   --cf-domain <домен> публичный поддомен туннеля контура (напр. wst.cloudllm.dpdns.org)
+#   --cf-domain <домен> публичный поддомен туннеля контура (напр. wst.vpn.example.com)
 #                       --cf-token и --cf-domain передаются только парой
 #   --label <имя>     подпись ссылок (default: auto_vps)
 #   --force           игнорировать конфликт портов и нестандартную ОС

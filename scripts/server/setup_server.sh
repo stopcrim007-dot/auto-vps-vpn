@@ -345,7 +345,7 @@ install_cloudflared_service(){
   if systemctl list-unit-files 2>/dev/null | grep -q '^cloudflared'; then
     log "служба cloudflared уже зарегистрирована — токен не переустанавливаю"
   elif [[ $DRY_RUN == 1 ]]; then
-    log "ПЛАН: cloudflared service install *** (регистрация службы по токену)"
+    log "ПЛАН: cloudflared service install <токен> (регистрация службы по токену)"
   else
     log "регистрация службы cloudflared по токену..."
     cloudflared service install "$CF_TOKEN" || die "cloudflared service install не удался"
@@ -354,7 +354,7 @@ install_cloudflared_service(){
 
 write_wstunnel_cf_unit(){
   if [[ $DRY_RUN == 1 ]]; then
-    log "ПЛАН: unit wstunnel-cf.service: wstunnel server ws://127.0.0.1:$CF_PORT --restrict-to 127.0.0.1:443 --restrict-to 127.0.0.1:22 -r *** (секретный префикс пути)"
+    log "ПЛАН: unit wstunnel-cf.service: wstunnel server ws://127.0.0.1:$CF_PORT --restrict-to 127.0.0.1:443 --restrict-to 127.0.0.1:22 -r <секретный префикс> (секретный префикс пути)"
     return
   fi
   cat > /etc/systemd/system/wstunnel-cf.service <<UNIT
