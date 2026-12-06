@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ============================================================================
-# auto_vps-vpn — deploy.sh
+# auto-vps-vpn — deploy.sh
 #
 # Полная автоматическая установка VPN-стека (Xray VLESS+Reality + Hysteria2)
 # на удалённом VPS (Ubuntu/Debian) с локального ПК.

@@ -1,6 +1,6 @@
-# auto_vps-vpn
+# auto-vps-vpn
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![smoke](https://github.com/stopcrim007-dot/auto_vps-vpn/actions/workflows/smoke.yml/badge.svg)](https://github.com/stopcrim007-dot/auto_vps-vpn/actions/workflows/smoke.yml)
+[![smoke](https://github.com/stopcrim007-dot/auto-vps-vpn/actions/workflows/smoke.yml/badge.svg)](https://github.com/stopcrim007-dot/auto-vps-vpn/actions/workflows/smoke.yml)
 [![Bash](https://img.shields.io/badge/language-Bash-4EAA25.svg)](deploy.sh)
 
 > **English** | [Русский](README.ru.md)
@@ -47,7 +47,7 @@ Both stacks run simultaneously and independently: different protocols, different
 ## Quick Start
 
 ```bash
-git clone https://github.com/stopcrim007-dot/auto_vps-vpn.git && cd auto_vps-vpn
+git clone https://github.com/stopcrim007-dot/auto-vps-vpn.git && cd auto-vps-vpn
 
 ./deploy.sh root@198.51.100.7                 # standard deployment
 ./deploy.sh admin@198.51.100.7 2222           # custom SSH port
@@ -192,7 +192,7 @@ When both TCP and UDP to the VPS IP are blocked, the third path is the CDN conto
 ## Project Structure
 
 ```text
-auto_vps-vpn/
+auto-vps-vpn/
 ├── deploy.sh                  # local deployer (entry point)
 ├── add_user.sh                # add device script
 ├── scripts/

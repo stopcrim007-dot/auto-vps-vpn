@@ -1,6 +1,6 @@
-# auto_vps-vpn
+# auto-vps-vpn
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![smoke](https://github.com/stopcrim007-dot/auto_vps-vpn/actions/workflows/smoke.yml/badge.svg)](https://github.com/stopcrim007-dot/auto_vps-vpn/actions/workflows/smoke.yml)
+[![smoke](https://github.com/stopcrim007-dot/auto-vps-vpn/actions/workflows/smoke.yml/badge.svg)](https://github.com/stopcrim007-dot/auto-vps-vpn/actions/workflows/smoke.yml)
 [![Bash](https://img.shields.io/badge/language-Bash-4EAA25.svg)](deploy.sh)
 
 > [English](README.md) | **Русский**
@@ -57,7 +57,7 @@ Ubuntu/Debian-сервере сразу два независимых транс
 ## Быстрый старт
 
 ```bash
-git clone https://github.com/stopcrim007-dot/auto_vps-vpn.git && cd auto_vps-vpn
+git clone https://github.com/stopcrim007-dot/auto-vps-vpn.git && cd auto-vps-vpn
 
 ./deploy.sh root@198.51.100.7                 # стандартный деплой
 ./deploy.sh admin@198.51.100.7 2222           # SSH на нестандартном порту
@@ -241,7 +241,7 @@ ss -tlnp ; ss -ulnp ; ufw status verbose
 ## Структура проекта
 
 ```text
-auto_vps-vpn/
+auto-vps-vpn/
 ├── deploy.sh                  # локальный деплойер (entry point)
 ├── add_user.sh                # добавление устройства
 ├── scripts/
