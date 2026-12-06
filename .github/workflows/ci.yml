@@ -1,0 +1,18 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  bash-syntax:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: bash -n (all shell scripts)
+        run: |
+          find . -name '*.sh' -not -path './output/*' -print0 \
+            | xargs -0 -r -n1 bash -n
+          echo "bash -n: OK"
