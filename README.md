@@ -7,7 +7,8 @@
 
 **One-command dual-stack VPN on your own VPS.** This script sets up two independent transports on a clean Ubuntu/Debian server—**Xray (VLESS + REALITY)** over TCP and **Hysteria 2** over QUIC/UDP—and returns ready-to-import client URIs for Desktop, Android, and Android TV.
 
-> Why dual-stack? ISPs filter traffic differently: some throttle or drop raw TCP, while leaving UDP/QUIC untouched. Relying on a single protocol is a coin toss. Running two independent stacks across different transport layers means if one gets blocked, the other keeps working. This isn't just theory—it has been battle-tested on hosting providers that geo-drop all incoming TCP while passing QUIC.
+> [!NOTE]
+> **Why dual-stack?** ISPs filter traffic differently: some throttle or drop raw TCP, while leaving UDP/QUIC untouched. Relying on a single protocol is a coin toss. Running two independent stacks across different transport layers means if one gets blocked, the other keeps working. This isn't just theory—it has been battle-tested on hosting providers that geo-drop all incoming TCP while passing QUIC.
 
 ---
 
@@ -103,7 +104,7 @@ before: two contours.
 6. **Third CDN contour (only with `--cf-token`).** Installs `wstunnel` and `cloudflared`, writes `wstunnel-cf.service` (listens strictly on `127.0.0.1:8466`), generates/reuses the secret `ws_prefix`, registers `cloudflared` with the token. Existing `443/tcp` and `8443/udp` UFW rules are left untouched.
 7. **Artifact Retrieval.** Downloads client URIs and config backups to your local machine.
 
-**Idempotency.** Secrets are stored on the server in `/root/autovpn/state.json`. Re-running `deploy.sh` will not regenerate existing credentials—UUIDs, keys, and passwords remain intact so active devices won't break. You can safely recreate local `output/*` folders at any time.
+**Idempotency.** Secrets are stored on the server in `/root/autovpn/state.json`. Re-running `deploy.sh` will not regenerate existing credentials—UUIDs, keys, and passwords remain intact so active devices won't break. You can safely recreate local `output/*` folders at any time. **Binaries are not auto-updated:** re-running `deploy.sh` detects an existing Xray-core / Hysteria 2 installation and reuses it (the detected version is logged); the latest release is downloaded only on a fresh install. To upgrade, install a newer version on the server first — the script will keep it (for Xray you can also point at a specific binary via `AUTOTP_XRAY_BIN`).
 
 ## Adding a New Device: add_user.sh
 
@@ -114,8 +115,11 @@ before: two contours.
 
 - Generates a new UUID and appends it to Xray's `clients`: backs up `config.json`, validates with `xray run -test`, **rolls back automatically on any error**, and restarts the service.
 - Logs devices in `/root/autovpn/users.json`.
-- Hysteria 2 uses a single shared `auth` password—the new device receives a working hy2 URI with its custom label *(note: unlike Xray, revoking a single device's access in Hysteria 2 requires changing the shared password for all devices)*.
+- Hysteria 2 uses a single shared `auth` password—the new device receives a working hy2 URI with its custom label.
 - Outputs to `output/<host>-<label>/` with all URIs and updated server configs.
+
+> [!WARNING]
+> **Hysteria 2 revocation caveat:** unlike Xray, revoking a single device's access in Hysteria 2 requires changing the shared `auth` password for all devices.
 
 ## Local Output Files
 
