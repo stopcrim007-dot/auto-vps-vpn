@@ -1,8 +1,11 @@
+**English** | [Русский](README.ru.md)
+
 # auto-vps-vpn
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![smoke](https://github.com/stopcrim007-dot/auto-vps-vpn/actions/workflows/smoke.yml/badge.svg)](https://github.com/stopcrim007-dot/auto-vps-vpn/actions/workflows/smoke.yml)
 [![Bash](https://img.shields.io/badge/language-Bash-4EAA25.svg)](deploy.sh)
-
+[![VLESS+REALITY & Hysteria 2](https://img.shields.io/badge/VLESS%2BREALITY_%26_Hysteria_2-2-blue.svg)](#)
+[![Telegram: @aurora_devbot](https://img.shields.io/badge/Telegram-@aurora__devbot-2CA5E0)](https://t.me/aurora_devbot)
 > **English** | [Русский](README.ru.md)
 
 **One-command dual-stack VPN on your own VPS.** This script sets up two independent transports on a clean Ubuntu/Debian server—**Xray (VLESS + REALITY)** over TCP and **Hysteria 2** over QUIC/UDP—and returns ready-to-import client URIs for Desktop, Android, and Android TV.
@@ -210,3 +213,18 @@ auto-vps-vpn/
 ## License
 
 MIT.
+
+---
+
+## Aurora · Dev & R&D Ecosystem
+
+Part of an integrated open-source stack for local LLM inference, hardware telemetry, and resilient self-hosted infrastructure by [@stopcrim007-dot](https://github.com/stopcrim007-dot):
+
+- **[VegaPulse](https://github.com/stopcrim007-dot/VegaPulse)** — Custom C++20/HIP inference engine for dual AMD `gfx906` (`TP=2`, `PP=2`, DFlash-2 @ `45.19 tok/s`).
+- **[strata-qwen4-gfx906-ubuntu26-guide](https://github.com/stopcrim007-dot/strata-qwen4-gfx906-ubuntu26-guide)** — Official Strata Manager runbook (PR #279) & benchmarks for `Qwen4-35B-A3B` on dual MI50 (`131K–1M` context).
+- **[strata-gfx906-ubuntu26-guide](https://github.com/stopcrim007-dot/strata-gfx906-ubuntu26-guide)** — Baseline runbook for `Qwen3.8-Flash-Next` (`IQ3_XXS`, DFlash2) on `gfx906` + Ubuntu 26.04.
+- **[pulsedash](https://github.com/stopcrim007-dot/pulsedash)** — Real-time operational telemetry dashboard (`TTFT`, HBM2 load, active agent logs) for local LLM nodes.
+- **[aurora-gateway-oss](https://github.com/stopcrim007-dot/aurora-gateway-oss)** — Hardened async Python Telegram gateway with live GPU heartbeat showcase and failover egress.
+- **[auto-vps-vpn](https://github.com/stopcrim007-dot/auto-vps-vpn)** — One-command dual-stack `VLESS+REALITY` + `Hysteria 2` deployment CLI with Cloudflare Tunnel failover.
+
+**Live Station Telemetry & R&D Inquiries:** [@aurora_devbot](https://t.me/aurora_devbot) · `info@radarlot.ru`
