@@ -211,12 +211,6 @@ auto-vps-vpn/
 
 ~1,500 lines of pure Bash with zero external dependencies beyond standard Unix tools and official Xray/Hysteria installers.
 
-## License
-
-MIT.
-
----
-
 ## Aurora · Dev & R&D Ecosystem
 
 Part of an integrated open-source stack for local LLM inference, hardware telemetry, and resilient self-hosted infrastructure by [@stopcrim007-dot](https://github.com/stopcrim007-dot):
@@ -229,3 +223,7 @@ Part of an integrated open-source stack for local LLM inference, hardware teleme
 - **[auto-vps-vpn](https://github.com/stopcrim007-dot/auto-vps-vpn)** — One-command dual-stack `VLESS+REALITY` + `Hysteria 2` deployment CLI with Cloudflare Tunnel failover.
 
 **Live Station Telemetry & R&D Inquiries:** [@aurora_devbot](https://t.me/aurora_devbot) · `info@radarlot.ru`
+
+## License
+
+MIT.
