@@ -6,7 +6,6 @@
 [![Bash](https://img.shields.io/badge/language-Bash-4EAA25.svg)](deploy.sh)
 [![VLESS+REALITY & Hysteria 2](https://img.shields.io/badge/VLESS%2BREALITY_%26_Hysteria_2-2-blue.svg)](#)
 [![Telegram: @aurora_devbot](https://img.shields.io/badge/Telegram-@aurora__devbot-2CA5E0)](https://t.me/aurora_devbot)
-> [English](README.md) | **Русский**
 
 **Двухконтурный VPN на своём VPS одной командой.** Скрипт поднимает на чистом
 Ubuntu/Debian-сервере сразу два независимых транспорта — **Xray (VLESS + REALITY)**

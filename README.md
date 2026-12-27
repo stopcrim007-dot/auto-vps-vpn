@@ -6,7 +6,6 @@
 [![Bash](https://img.shields.io/badge/language-Bash-4EAA25.svg)](deploy.sh)
 [![VLESS+REALITY & Hysteria 2](https://img.shields.io/badge/VLESS%2BREALITY_%26_Hysteria_2-2-blue.svg)](#)
 [![Telegram: @aurora_devbot](https://img.shields.io/badge/Telegram-@aurora__devbot-2CA5E0)](https://t.me/aurora_devbot)
-> **English** | [Русский](README.ru.md)
 
 **One-command dual-stack VPN on your own VPS.** This script sets up two independent transports on a clean Ubuntu/Debian server—**Xray (VLESS + REALITY)** over TCP and **Hysteria 2** over QUIC/UDP—and returns ready-to-import client URIs for Desktop, Android, and Android TV.
 
