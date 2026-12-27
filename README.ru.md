@@ -1,5 +1,7 @@
 [English](README.md) | **Русский**
 
+![AUTO-VPS-VPN](docs/assets/banner.svg)
+
 # auto-vps-vpn
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![smoke](https://github.com/stopcrim007-dot/auto-vps-vpn/actions/workflows/smoke.yml/badge.svg)](https://github.com/stopcrim007-dot/auto-vps-vpn/actions/workflows/smoke.yml)
